@@ -107,6 +107,16 @@ int main(void)
         }
         bad += check("objects in data regions, clear of the sample slots", (int)ok);
     }
+    {   /* the song-slot bank (plat.h PLAT_NBANK): the package's USR region 0xEA000..0xFBFFF, clear of
+         * the app area, every object, the sample slots and the update loader's staging (0xE0000..0xE4FFF) */
+        uint32_t b0 = 0xEA000, b1 = b0 + 9u * 0x2000u, o, ok = (b1 == 0xFC000);
+        for (o = 0; o < OBJ_NOBJ && ok; o++)
+            if (b0 < st_sector(o, 1) + 4096 && st_sector(o, 0) < b1)
+                ok = 0;
+        if (b0 < 0x93000 || (b0 < 0xE5000 && b1 > 0xE0000))
+            ok = 0;
+        bad += check("song slots clear of the app, the store, the samples and the staging", (int)ok);
+    }
     printf("%s\n", bad ? "STORAGE TEST FAILED" : "storage test passed");
     return bad != 0;
 }

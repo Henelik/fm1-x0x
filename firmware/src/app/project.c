@@ -588,7 +588,7 @@ void project_apply_cc(void)
 }
 
 /* 0 = saved and verified; -7 = the patterns, song and motion do not fit (nothing was written) */
-int project_save(void)
+static void settings_sync(void)
 {
     int p;
     for (p = 0; p < 5; p++)
@@ -597,6 +597,11 @@ int project_save(void)
     proj.set.accent_q7 = seq.accent_q7;
     proj.set.clk_out = seq.send_clock;
     proj.set.notes_out = seq.send_notes;
+}
+
+int project_save(void)
+{
+    settings_sync();
     if (save_obj(OBJ_SET, &proj.set, sizeof proj.set))
         return -1;
     if (save_obj(OBJ_SOUND, &proj.sound, sizeof proj.sound))
@@ -605,3 +610,84 @@ int project_save(void)
 }
 
 int project_save_settings(void) { return save_obj(OBJ_SET, &proj.set, sizeof proj.set); }
+
+/* ---- a song slot's bytes: the settings and the same packed stream (app/songbank.c) ------------ */
+/* A slot holds the settings, the patterns, the song and the motion — not the sound, which a slot
+ * never touches. The stream is the store's own (lz.c over the same raw bytes), so a slot and the
+ * flash's working project are the same project in two places, and a slot written by an older X0X
+ * loads through the same migrations a project does.
+ *
+ * The payload: the settings, then the stream's header (format, raw length, raw CRC, packed length),
+ * then the packed bytes. Emitting it goes through a sink in chunks, taking it back pulls a byte at a
+ * time, so neither needs a buffer as big as the stream. */
+#define BANK_STREAM 3u
+#define BANK_HEAD (sizeof(settings_t) + STREAM_HDR)
+#define BANK_MAX (BANK_HEAD + STREAM_CAP)      /* the largest payload a slot could be asked to hold */
+
+static int bank_count(void *ctx, const uint8_t *p, uint32_t n)
+{
+    (void)p;
+    *(uint32_t *)ctx += n;
+    return 0;
+}
+
+/* 0 = the whole payload went out, *len gets its length; -7 = it does not fit cap (nothing written);
+ * -3 = the flash refused a piece */
+int project_bank_emit(int (*put)(void *ctx, const uint8_t *p, uint32_t n), void *ctx, uint32_t cap,
+                      uint32_t *len)
+{
+    uint8_t h[BANK_HEAD];
+    const uint8_t *raw = (const uint8_t *)&proj + RAW_OFF;
+    uint32_t crc, plen = 0;
+    lz_sink_t count = {bank_count, &plen}, sink = {put, ctx};
+    settings_sync();
+    crc = crc32_of(raw, RAW_LEN);
+    if (lz_compress(raw, RAW_LEN, &count))                /* measure first: a slot that would not fit */
+        return -7;                                       /* is no slot, and nothing is written */
+    if (BANK_HEAD + plen > cap)
+        return -7;
+    memcpy(h, &proj.set, sizeof proj.set);
+    put32(h + sizeof proj.set, BANK_STREAM);
+    put32(h + sizeof proj.set + 4, RAW_LEN);
+    put32(h + sizeof proj.set + 8, crc);
+    put32(h + sizeof proj.set + 12, plen);
+    if (put(ctx, h, sizeof h) || lz_compress(raw, RAW_LEN, &sink))
+        return -3;
+    packed_len = plen;
+    if (len)
+        *len = BANK_HEAD + plen;
+    return 0;
+}
+
+/* the same bytes back: get() one at a time (the caller buffers its flash reads). 0 = the project is
+ * in place — settings, patterns, song, motion; -1 = not a slot's bytes, or the CRC does not match
+ * (proj is then half-written: the caller's next load or boot puts it right) */
+int project_bank_take(int (*get)(void *ctx), void *ctx, uint32_t len)
+{
+    uint8_t h[BANK_HEAD];
+    settings_t set;
+    uint8_t *raw = (uint8_t *)&proj + RAW_OFF;
+    lz_src_t src = {get, ctx};
+    uint32_t crc, plen, i;
+    for (i = 0; i < sizeof h; i++) {
+        int c = get(ctx);
+        if (c < 0)
+            return -1;
+        h[i] = (uint8_t)c;
+    }
+    memcpy(&set, h, sizeof set);
+    if (set.magic != PROJ_MAGIC || get32(h + sizeof set) != BANK_STREAM ||
+        get32(h + sizeof set + 4) != RAW_LEN)
+        return -1;
+    crc = get32(h + sizeof set + 8);
+    plen = get32(h + sizeof set + 12);
+    if (plen > STREAM_CAP || len != BANK_HEAD + plen)
+        return -1;
+    proj.set = set;
+    if (lz_decompress(&src, raw, RAW_LEN) || crc32_of(raw, RAW_LEN) != crc)
+        return -1;
+    if (proj.arr.song.len > NSONG)
+        proj.arr.song.len = NSONG;
+    packed_len = plen;
+    return 0;
+}

@@ -60,6 +60,18 @@ int plat_slot_zones(int k);            /* loops in slot k, 0 = empty */
 /* slot k, zone z: IMA ADPCM from predictor 0 / index 0, *nsamples, *rate in Hz; name = the slot's */
 const uint8_t *plat_slot(int k, int z, uint32_t *nsamples, uint32_t *rate, char name[9]);
 
+/* song slots (app/songbank.c): settings + patterns + song + motion, nine of them, in the JieLi
+ * package's USR region (0xEA000..0xFBFFF, 72 KiB, which no other part of X0X or Felucca uses and
+ * which the update loader never writes). Each slot is two 4 KiB sectors; the last 256 bytes of each
+ * sector are kept clear of the loader's update-record scan. Bytes, absolute flash offsets. */
+#define PLAT_NBANK 9
+#define PLAT_BANK_BASE 0xEA000u
+#define PLAT_BANK_SLOT 0x2000u         /* two sectors per slot */
+int plat_bank_read(uint32_t off, void *dst, uint32_t n);          /* 0 = ok */
+int plat_bank_write(uint32_t off, const void *src, uint32_t n);   /* <= 256 B, inside one page; 0 = ok */
+int plat_bank_erase(uint32_t off);                                /* 4 KiB sector; 0 = ok */
+int plat_bank_ok(void);               /* 1: the flash is one we may write (else nothing is written) */
+
 /* audio load in % of the render budget, and xruns since boot (device: from the ISR) */
 uint32_t plat_cpu_pct(void);
 /* the second core: the 909 and 808 render there while the first renders the rest (engine.c) */

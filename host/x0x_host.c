@@ -227,6 +227,60 @@ int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max)
     return n;
 }
 
+/* the song-slot bank (app/songbank.c), a plain image of the 72 KiB region kept across a simulated
+ * reboot; "banktear N": the next bank write stops after N more page programs (a power cut mid-save) */
+static uint8_t bank[PLAT_NBANK * PLAT_BANK_SLOT];
+static uint32_t bank_erases, bank_writes;
+static int bank_tear = -1, bank_dead;
+static int bank_init;
+static void bank_ready(void)
+{
+    if (!bank_init) {
+        memset(bank, 0xFF, sizeof bank);
+        bank_init = 1;
+    }
+}
+int plat_bank_ok(void) { return 1; }
+int plat_bank_read(uint32_t off, void *dst, uint32_t n)
+{
+    bank_ready();
+    if (off < PLAT_BANK_BASE || off + n > PLAT_BANK_BASE + sizeof bank)
+        return -8;
+    memcpy(dst, bank + (off - PLAT_BANK_BASE), n);
+    return 0;
+}
+int plat_bank_write(uint32_t off, const void *src, uint32_t n)
+{
+    bank_ready();
+    if (off < PLAT_BANK_BASE || off + n > PLAT_BANK_BASE + sizeof bank || !n || n > 256u ||
+        ((off & 0xFFu) + n) > 256u)
+        return -8;
+    if (bank_dead || bank_tear == 0) {
+        bank_dead = 1;
+        return -1;                                   /* the power is off: nothing more is written */
+    }
+    if (bank_tear > 0)
+        bank_tear--;
+    memcpy(bank + (off - PLAT_BANK_BASE), src, n);
+    bank_writes++;
+    return 0;
+}
+int plat_bank_erase(uint32_t off)
+{
+    bank_ready();
+    if (off < PLAT_BANK_BASE || off + 0x1000u > PLAT_BANK_BASE + sizeof bank || (off & 0xFFFu))
+        return -8;
+    if (bank_dead || bank_tear == 0) {
+        bank_dead = 1;
+        return -1;
+    }
+    if (bank_tear > 0)
+        bank_tear--;
+    memset(bank + (off - PLAT_BANK_BASE), 0xFF, 0x1000u);
+    bank_erases++;
+    return 0;
+}
+
 /* sample slots, two ways in:
  *  - slotimg: a slot image exactly as tools/upload_breaks.py writes it, read by the firmware's own
  *    slots.c (the device path: what the upload tool writes is what the firmware parses);
@@ -373,6 +427,7 @@ static int ann_wire_send(const uint8_t *p, uint32_t n)
     return 0;
 }
 #include "../firmware/src/app/project.c"
+#include "../firmware/src/app/songbank.c"
 #include "../firmware/src/app/ui.c"
 
 /* ---------------------------------------------------------- outputs --- */
@@ -1005,6 +1060,10 @@ static int expect(const char *what, const char *val)
         int b, s;
         sscanf(what, "note%d.%d", &b, &s);
         got = proj.pat[seq.ppat[PART_303A + b]].bass[b].step[s].note;
+    } else if (!strncmp(what, "slotlen", 7)) {   /* slotlenK: the payload bytes of slot K (0 empty) */
+        got = (int)bank_len(atoi(what + 7) - 1);
+    } else if (!strncmp(what, "slot", 4)) {      /* slotK: 1 a project, 0 empty, -1 damaged */
+        got = bank_state(atoi(what + 4) - 1);
     } else if (!strncmp(what, "brk", 3)) {
         int s;
         sscanf(what, "brk%d", &s);
@@ -1240,6 +1299,14 @@ int main(int argc, char **argv)
             project_save();
             memset(&proj, 0, sizeof proj);
             boot();
+        } else if (!strcmp(cmd, "banktear")) {
+            bank_tear = atoi(a);                     /* the next bank write stops after N more pages */
+            bank_dead = 0;
+        } else if (!strcmp(cmd, "bankpoke")) {      /* bankpoke K OFF VAL: a byte of the bank changed */
+            bank_ready();
+            bank[atoi(a) * (int)PLAT_BANK_SLOT + (int)strtol(b, 0, 0)] = (uint8_t)strtol(c, 0, 0);
+        } else if (!strcmp(cmd, "bankwrites")) {
+            printf("bank writes %u erases %u\n", (unsigned)bank_writes, (unsigned)bank_erases);
         } else if (!strcmp(cmd, "storedump") || !strcmp(cmd, "storeload")) {   /* the simulated flash, whole */
             FILE *f;
             int o, ld = cmd[5] == 'l';
