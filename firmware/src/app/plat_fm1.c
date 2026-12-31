@@ -132,6 +132,45 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
 int plat_store_save(uint32_t obj, const void *src, uint32_t len) { return flash_ok ? st_save(obj, src, len) : -9; }
 int plat_store_load_prev(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? st_load_prev(obj, dst, max) : -1; }
 
+/* ---- song slots: the bank region (fm1_flash.h FL_BANK_*) ------------------------------------- */
+/* Same three primitives storage.c uses (st_read / st_erase / st_prog), on the bank's own range: an
+ * erase silences the audio first, reads and programs go through the RAM driver in 256-byte windows. */
+int plat_bank_ok(void) { return flash_ok != 0; }
+
+int plat_bank_read(uint32_t off, void *dst, uint32_t n)
+{
+    uint8_t *d = dst;
+    if (!FL_IN(off, n, FL_BANK_LO, FL_BANK_HI))
+        return -8;
+    while (n) {
+        uint32_t k = n > 256u ? 256u : n, f = irq_save();
+        int rc = FL_FAR(fl_read_ram)(off, d, k);
+        irq_restore(f);
+        if (rc)
+            return rc;
+        off += k;
+        d += k;
+        n -= k;
+    }
+    return 0;
+}
+
+int plat_bank_write(uint32_t off, const void *src, uint32_t n)
+{
+    if (!n || n > 256u || !FL_IN(off, n, FL_BANK_LO, FL_BANK_HI) || ((off & 0xFFu) + n) > 256u)
+        return -8;
+    return fl_write(off, src, n);
+}
+
+int plat_bank_erase(uint32_t off)
+{
+    uint32_t took;
+    if (!FL_IN(off, 0x1000u, FL_BANK_LO, FL_BANK_HI) || (off & 0xFFFu))
+        return -8;
+    audio_silence();
+    return fl_erase4k(off, &took);
+}
+
 int plat_slot_zones(int k) { return (k >= 0 && k < SMP_USER_SLOTS) ? usr_nz[k] : 0; }
 
 const uint8_t *plat_slot(int k, int z, uint32_t *nsamples, uint32_t *rate, char name[9])

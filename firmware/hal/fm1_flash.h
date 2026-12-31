@@ -39,6 +39,8 @@ static inline void *fl_far(void *p) { void *volatile q = p; return q; }
 #define FL_DATA_HI      0x000E0000u
 #define FL_GLOB_LO      0x000FC000u                /* Felucca superblock / globals */
 #define FL_GLOB_HI      0x000FF000u
+#define FL_BANK_LO      0x000EA000u                /* X0X song slots: the package's USR region */
+#define FL_BANK_HI      0x000FC000u                /* (0xEA000..0xFBFFF, 72 KiB, 18 sectors) */
 #define FL_OTA_LO       0x000E0000u                /* M-UPGRADE loader staging, ota.c */
 #define FL_OTA_HI       0x000E5000u
 /* [off, off + n) inside [lo, hi), without wrapping: off + n can overflow, and
@@ -50,7 +52,8 @@ static inline void *fl_far(void *p) { void *volatile q = p; return q; }
 /* Where the RAM driver may erase / program. The app build allows only its own
  * data regions; the update loader (firmware/loader) defines its own window. */
 #ifndef FL_RANGE_OK
-#define FL_RANGE_OK(off, n) (FL_STORE_OK(off, n) || FL_IN(off, n, FL_OTA_LO, FL_OTA_HI))
+#define FL_RANGE_OK(off, n) (FL_STORE_OK(off, n) || FL_IN(off, n, FL_BANK_LO, FL_BANK_HI) || \
+                             FL_IN(off, n, FL_OTA_LO, FL_OTA_HI))
 #endif
 
 typedef struct { uint32_t sfc_con, spi_con; } fl_saved_t;

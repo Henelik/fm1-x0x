@@ -1,0 +1,128 @@
+# SONG SLOTS (app/songbank.c): nine slots of settings, patterns, song and motion. The sound is not
+# in a slot, so a set list shares one kit. A slot is written whole with its own CRC and read back,
+# and a save cut short leaves the slot empty rather than half a project.
+wait 300
+listen
+# the project: a kick on the quarters at the boot tempo
+tapkey b0
+tapkey w0
+expect tempo 125
+# GLO > SONG SLOTS (the seventeenth row): the nine, all empty
+tap GLO
+turn SELECT 16 80
+tap SEL
+wait 400
+said SONG SLOTS LIST. SLOT 1 EMPTY
+shot s01_slots_empty.png
+# SEL on an empty slot: there is nothing to load
+tap SEL
+wait 400
+said SLOT IS EMPTY
+# SAVE held + SEL on slot 1: the project goes in (it asks first)
+press SAVE
+tap SEL
+release SAVE
+wait 400
+said SAVE TO SLOT 1
+tap SEL
+wait 400
+said SAVED TO SLOT 1
+expect slot1 1
+expect slotlen1 >0
+shot s02_slot1_saved.png
+# another song: a faster tempo and another step, into slot 2
+tap HOME
+press HOME
+turn SELECT 10 80
+release HOME
+expect tempo 135
+tapkey w2
+tap GLO
+turn SELECT 16 80
+tap SEL
+turn SELECT 1 80
+press SAVE
+tap SEL
+release SAVE
+tap SEL
+wait 400
+said SAVED TO SLOT 2
+expect slot2 1
+# back to slot 1: its tempo and its steps come back
+turn SELECT -1 80
+tap SEL
+tap SEL
+wait 400
+said LOADED
+expect tempo 125
+shot s03_slot1_loaded.png
+# the working project is the slot now: it survives a power cut
+reboot
+wait 300
+listen
+expect tempo 125
+expect slot1 1
+expect slot2 1
+# a save cut short (the power goes mid-write): the slot is empty, never half a project
+banktear 5
+tap GLO
+turn SELECT 16 80
+tap SEL
+turn SELECT 3 80
+press SAVE
+tap SEL
+release SAVE
+tap SEL
+expect slot4 0
+banktear -1
+# clear a slot: SONG SLOTS > CLEAR A SLOT (the tenth row) > slot 2
+tap HOME
+tap GLO
+turn SELECT 16 80
+tap SEL
+turn SELECT 9 80
+tap SEL
+wait 400
+said CLEAR WHICH SLOT
+turn SELECT 1 80
+tap SEL
+wait 400
+said CLEAR SLOT 2
+tap SEL
+wait 400
+said IS EMPTY
+expect slot2 0
+expect slot1 1
+# a slot whose bytes are someone else's: DAMAGED, and loading it writes nothing
+bankpoke 2 1 0x00        # (slot 3, from 0)
+tap HOME
+tap GLO
+turn SELECT 16 80
+tap SEL
+turn SELECT 2 80
+wait 400
+said SLOT 3 DAMAGED
+tap SEL
+wait 400
+said SLOT IS DAMAGED
+expect slot3 -1
+expect tempo 125
+shot s04_damaged.png
+# CLEAR ALL (the last row of the clear list): the bank goes back to empty, the working project stays
+tap HOME
+tap GLO
+turn SELECT 16 80
+tap SEL
+turn SELECT 9 80
+tap SEL
+turn SELECT 9 80
+tap SEL
+wait 400
+said CLEAR ALL NINE SLOTS
+tap SEL
+wait 400
+said ALL SLOTS ARE EMPTY
+expect slot1 0
+expect slot3 0
+expect tempo 125
+shot s05_all_empty.png

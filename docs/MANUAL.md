@@ -920,6 +920,7 @@ value.
 | THEME | Sets the screen's color: green, amber, cyan, red or mono. |
 | SAVE PROJECT | Saves everything. |
 | AUTOSAVE | With ON (the default), X0X saves by itself when it's stopped and you haven't touched anything for four seconds. With OFF, it saves only when you press SAVE. |
+| SONG SLOTS | The nine slots you can save a song into and load it back from (see [Song slots](#song-slots)). |
 | CLEAR PATTERN | Clears all five parts of the current pattern. |
 | FACTORY RESET | Brings back the factory sounds and clears the patterns, the song and the knob motion. The project you saved stays until you save over it. |
 | PERFORMANCE | Shows how hard the FM-1 is working (see below). |
@@ -996,10 +997,52 @@ them on, switch it off and on again.
 
 </details>
 
+### Song slots
+
+Nine slots hold a whole song each: the patterns, the song, the knob motion and the settings. That
+is what a set list needs — one kit, several songs, and a way to get from one to the next without a
+computer.
+
+The sound is **not** in a slot. The 909, the 808, the 303s, the break, the effects and the master
+stay as they are, whichever slot you load; a slot changes the patterns and the arrangement.
+
+**Save the project into a slot.** Press GLO, choose SONG SLOTS, turn SELECT to the slot, hold SAVE
+and press SEL. It asks SAVE TO SLOT 3?, and the slot is written when you answer SEL. A slot that
+says SAVED has been read back and checked.
+
+**Load a slot.** Press GLO, choose SONG SLOTS, turn SELECT to the slot, and press SEL: it asks LOAD
+SLOT 3?, then loads it and saves it as the working project too, so a power cut right after it keeps
+the song you just loaded.
+
+**Clear a slot.** SONG SLOTS, then the last row of the list, CLEAR A SLOT, then pick the slot. The
+last row of that list, CLEAR ALL SLOTS, empties all nine — worth doing before you go back to
+M-VAVE's firmware, so nothing of X0X's is left in the flash.
+
+The list says what each slot holds: EMPTY, the size of its patterns in kilobytes, or DAMAGED. You
+can't save or load while X0X plays: it says STOP FIRST, because writing the flash interrupts the
+sound.
+
+> **A slot holds up to 7 KB of patterns, song and motion.** A project that big is far busier than
+> most: the demo projects in this manual pack to about 2 KB. If yours does not fit, X0X says TOO BIG
+> FOR A SLOT and writes nothing — save that one with SAVE (the working project holds up to 15 KB),
+> or clear patterns you don't need.
+
+<details><summary>What a slot holds, and what it leaves alone</summary>
+
+A slot holds the 32 patterns, the song, the knob motion and the settings (tempo, swing, accent,
+clock and notes out, each part's MIDI channel, CC OUT, MIX MIDI CH, OUTPUT, USB AUDIO, LIGHTS, KEY
+SOUND, THEME, AUTOSAVE and 2ND CORE).
+
+It leaves the sound alone: every knob on the EDIT and FX pages, the mixer, the master and the 909,
+808 and 303 kits are the same in all nine slots. Uploaded break loops are not in a slot either.
+
+</details>
+
 ### Back up your project
 
-X0X holds one project. To keep more than one, or to keep yours while you try another firmware,
-save it to a file on your computer. Connect the FM-1 by USB and open the [backup
+X0X holds one working project and the nine song slots. A backup file holds the working project
+only: to keep more than that, or to keep yours while you try another firmware, save it to a file on
+your computer. Connect the FM-1 by USB and open the [backup
 page](https://charlesvestal.github.io/fm1-x0x/backup/) in Chrome or Edge.
 
 **To back up**, stop X0X and press Back up on the page. You get an .x0b file in your downloads. It

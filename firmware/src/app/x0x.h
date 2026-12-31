@@ -71,6 +71,20 @@ void project_apply_cc(void);             /* CC OUT and MIX MIDI CH into the engi
 int project_mem_pct(void);
 void project_flash_changed(void);        /* a restore wrote the flash: the next save writes every object */               /* how full the room for patterns, song and motion is, % */
 
+/* a song slot's bytes (project.c): the settings and the same packed stream, out through a sink and
+ * back a byte at a time (app/songbank.c streams both through one page of scratch) */
+int project_bank_emit(int (*put)(void *ctx, const uint8_t *p, uint32_t n), void *ctx, uint32_t cap,
+                      uint32_t *len);    /* 0 = emitted, -7 = does not fit cap, -3 = the sink said no */
+int project_bank_take(int (*get)(void *ctx), void *ctx, uint32_t len);   /* 0 = the project is in place */
+
+/* song slots (app/songbank.c): nine, each the settings, patterns, song and motion (not the sound) */
+int bank_state(int k);                   /* 0 empty, 1 holds a project, -1 damaged */
+int bank_info(int k, uint32_t *len);     /* the same in one header read; *len = its payload bytes */
+uint32_t bank_len(int k);                /* its payload bytes, 0 = not a slot */
+int bank_save(int k);                    /* the project into slot k (0 saved and read back) */
+int bank_load(int k);                    /* slot k into the project (0 loaded) */
+int bank_clear(int k);
+
 void ui_init(void);
 void ui_frame(void);
 void ui_input_only(void);

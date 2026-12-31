@@ -31,7 +31,8 @@ static const char *const PART_S[NPARTS] = {"909", "808", "303A", "303B", "BRK"};
 /* overlays drawn over the main area */
 enum { O_NONE, O_LIST, O_ASK };
 enum { ACT_NONE, ACT_SAVE, ACT_CLEAR_PART, ACT_CLEAR_PAT, ACT_COPY, ACT_RESET, ACT_ABOUT, ACT_SONG_INS,
-       ACT_SONG_DEL, ACT_SONG_CLR, ACT_PERF, ACT_PERF_TEST };
+       ACT_SONG_DEL, ACT_SONG_CLR, ACT_PERF, ACT_PERF_TEST, ACT_SLOTS, ACT_SLOT_CLEAR_LIST, ACT_SLOT_SAVE,
+       ACT_SLOT_LOAD, ACT_SLOT_CLR, ACT_SLOT_CLR_ALL };
 
 typedef struct {
     uint8_t view, part, prev_view;
@@ -77,11 +78,14 @@ typedef struct {
     uint8_t outline[232];              /* the break loop's outline */
     uint8_t outline_ok, outline_slot;
     uint8_t song_sel;                  /* the SONG screen's bar */
+    uint8_t bank_clear;                /* the slot list clears a slot (not loads one) */
 } ui_t;
 static ui_t ui;
 static uint8_t any_button;             /* a button has been pressed since power-on (the footer's first line) */
 #define FOOT_GAP 7                     /* between the footer's parts */
 static uint16_t footer_text(const char **a, const char **b, const char **c);
+static void open_bank(int clear);      /* the song slots' list (app/songbank.c) */
+static void app_after_load(void);      /* the project is in place: everything follows it */
 
 /* something the project keeps changed: SAVE (or the autosave) has work to do */
 static void mark_dirty(void) { ui.dirty = 1; }
@@ -183,7 +187,7 @@ static void warn(const char *a, const char *b) { say_as(a, b, ANN_NOW | ANN_KEEP
 enum { R_NONE, R_ENG, R_SWING, R_DLEN, R_DRATE, R_BLEN, R_BRATE, R_BDIR, R_BTRANS, R_GEN, R_BRKSET,
        R_BRKSLOT, R_TEMPO, R_ACCENT, R_CLKOUT, R_NOTEOUT, R_PALETTE, R_KEYLED, R_KEYSOUND, R_AUTOSAVE, R_ACT, R_SBAR, R_SPAT,
        R_SLEN, R_STALLS, R_HDR, R_TAPE, R_MIDICH, R_OUTLOUD, R_SREP, R_BATT, R_USBFULL, R_FREEPLAY, R_CORES, R_CCOUT,
-       R_MIXCH };   /* R_TAPE: FX's one-knob TAPE (DIGI .. worn tape) */          /* R_HDR: a list's section header (a = its group), never selected */
+       R_MIXCH, R_SLOT };   /* R_SLOT: a song slot in the bank (a = its index) */   /* R_TAPE: FX's one-knob TAPE (DIGI .. worn tape) */          /* R_HDR: a list's section header (a = its group), never selected */
 typedef struct { uint8_t kind, a, b, c; } pref_t;
 #define PR(k, a, b, c) ((pref_t){(k), (a), (b), (c)})
 #define NONE PR(R_NONE, 0, 0, 0)
@@ -220,6 +224,8 @@ static const x0x_param_t ACT_P[] = {
     {"", 0, 0, 0}, {"SAVE PROJECT", 0, 0, 0}, {"CLEAR THIS PART", 0, 0, 0}, {"CLEAR PATTERN", 0, 0, 0},
     {"COPY PATTERN", 0, 0, 0}, {"FACTORY RESET", 0, 0, 0}, {"ABOUT X0X", 0, 0, 0}, {"INSERT BAR", 0, 0, 0},
     {"DELETE BAR", 0, 0, 0}, {"CLEAR SONG", 0, 0, 0}, {"PERFORMANCE", 0, 0, 0}, {"RUN PERF TEST", 0, 0, 0},
+    {"SONG SLOTS", 0, 0, 0}, {"CLEAR A SLOT", 0, 0, 0}, {"SAVE TO SLOT", 0, 0, 0}, {"LOAD SLOT", 0, 0, 0},
+    {"CLEAR SLOT", 0, 0, 0}, {"CLEAR ALL SLOTS", 0, 0, 0},
 };
 static const x0x_param_t STALLS_P = {"STALLS", 1, 0, ONOFF_N};
 static const x0x_param_t MIDICH_P[NPARTS] = {   /* 0 = OFF (no notes in or out), 1-16 */
@@ -305,6 +311,10 @@ static const x0x_param_t *pref_desc(pref_t r)
     case R_FREEPLAY: return &FREEPLAY_P;
     case R_SREP: return &SREP_P;
     case R_BATT: return &BATT_P;
+    case R_SLOT: {
+        static x0x_param_t d = {"SLOT", 0, 0, 0};
+        return &d;
+    }
     case R_SLEN: return &SONG_P[5];
     case R_STALLS: return &STALLS_P;
     case R_TAPE: {
@@ -365,6 +375,7 @@ static int pref_get(pref_t r)
     case R_FREEPLAY: return ui.freeplay[r.a];
     case R_SREP: return ui.song_sel < song()->len ? song()->bar[ui.song_sel].mute >> 5 : 0;
     case R_BATT: return plat_battery() < 0 ? 5 : plat_battery();
+    case R_SLOT: return 0;
     case R_SLEN: return song()->len;
     case R_STALLS: return perf.stalls_on;
     case R_TAPE: return proj.sound.v[T_FX][1][0];       /* (fxbus's FX_DL_TAPE, which plays nothing) */
@@ -376,7 +387,7 @@ static void pref_set(pref_t r, int v)
 {
     pattern_t *p = cur_pat();
     const x0x_param_t *d = pref_desc(r);
-    if (!d || r.kind == R_ACT)
+    if (!d || r.kind == R_ACT || r.kind == R_SLOT)
         return;
     v = v < 0 ? 0 : v > d->max ? d->max : v;
     mark_dirty();
@@ -547,6 +558,11 @@ static const char *pref_name(pref_t r)
         default: break;
         }
     }
+    if (r.kind == R_SLOT) {
+        static char t[12];
+        put_i(put_s(t, "SLOT "), r.a + 1);
+        return t;
+    }
     if (r.kind == R_BRKSET && r.c == BRK_BCHANCE)
         return "B CHANCE";
     if (r.kind == R_ENG && (r.a == T_909 || r.a == T_808) && r.b < NDRUM && ui.view == V_MIX && ui.overlay == O_LIST) {
@@ -684,6 +700,15 @@ static void pref_value_of(pref_t r, int v, char *num, char *unit)
     case R_MIXCH: if (v) put_i(num, v); else put_s(num, "OFF"); return;
     case R_SREP: num[0] = 'x'; put_i(num + 1, v + 1); return;
     case R_SLEN: put_i(num, v); put_s(unit, "bar"); return;
+    case R_SLOT: {                                   /* EMPTY, DAMAGED, or its size */
+        uint32_t n = 0;
+        int st = bank_info(r.a, &n);
+        if (st == 1)
+            put_i(put_s(num, ""), (int)((n + 512u) / 1024u)), put_s(unit, "K");
+        else
+            put_s(num, st == 0 ? "EMPTY" : "DAMAGED");
+        return;
+    }
     default: put_i(num, v); return;
     }
 }
@@ -1031,6 +1056,7 @@ static void open_global(void)
     list_rows[ui.list_n++] = PR(R_HDR, GR_PROJECT, 0, 0);
     list_add(PR(R_ACT, ACT_SAVE, 0, 0));
     list_add(PR(R_AUTOSAVE, 0, 0, 0));
+    list_add(PR(R_ACT, ACT_SLOTS, 0, 0));
     list_add(PR(R_ACT, ACT_CLEAR_PAT, 0, 0));
     list_add(PR(R_ACT, ACT_RESET, 0, 0));
     list_rows[ui.list_n++] = PR(R_HDR, GR_SYSTEM, 0, 0);
@@ -1042,6 +1068,24 @@ static void open_global(void)
     ui.list_sel = ui.list_top = 0;
     while (list_skip(ui.list_sel))
         ui.list_sel++;
+    ui.overlay = O_LIST;
+}
+
+/* the song slots: nine rows, and (loading) the way to the clear list at the end. SEL on a row loads
+ * it, or with SAVE held saves the project into it; in the clear list, SEL clears it. */
+static void open_bank(int clear)
+{
+    int k;
+    ui.list_n = 0;
+    ui.bank_clear = (uint8_t)clear;
+    for (k = 0; k < PLAT_NBANK; k++)
+        list_rows[ui.list_n++] = PR(R_SLOT, (uint8_t)k, 0, 0);
+    if (clear)
+        list_add(PR(R_ACT, ACT_SLOT_CLR_ALL, 0, 0));
+    else
+        list_add(PR(R_ACT, ACT_SLOT_CLEAR_LIST, 0, 0));
+    put_s(list_title, clear ? "CLEAR WHICH SLOT?" : "SONG SLOTS");
+    ui.list_sel = ui.list_top = 0;
     ui.overlay = O_LIST;
 }
 
@@ -1373,6 +1417,86 @@ static void save_project(void)
         ui.dirty = 0;
 }
 
+/* ---- song slots (app/songbank.c) ------------------------------------------------------------- */
+/* Each is the project's settings, patterns, song and motion; the sound is not in a slot, so a set
+ * list of songs shares one kit. A slot is written whole with its own CRC and read back, so a slot
+ * that says SAVED is on the flash; loading one writes the working project too (a power cut after it
+ * keeps it). Neither while playing: a flash erase stops the audio. */
+static void do_slot_save(int k)
+{
+    char t[28];
+    int rc;
+    if (seq.playing || seq.req_stop || save_hold) {
+        say("STOP FIRST: NOTHING WRITTEN", 0);
+        return;
+    }
+    rc = bank_save(k);
+    if (!rc) {
+        put_i(put_s(t, "SAVED TO SLOT "), k + 1);
+        say(t, 0);
+    } else if (rc == -7) {
+        warn("TOO BIG FOR A SLOT", 0);                /* the packed project, not the sound */
+    } else if (rc == -9) {
+        warn("NO KNOWN FLASH: NOT SAVED", 0);
+    } else {
+        warn("SLOT NOT WRITTEN", 0);
+    }
+}
+
+static void do_slot_load(int k)
+{
+    char t[28];
+    if (seq.playing || seq.req_stop || save_hold) {
+        say("STOP FIRST: NOTHING LOADED", 0);
+        return;
+    }
+    if (bank_load(k)) {                               /* damaged, or not a slot: the flash's own project */
+        warn("SLOT NOT READ", 0);
+        if (project_load() != 0)
+            project_defaults();
+        app_after_load();
+        return;
+    }
+    app_after_load();                                 /* the slot's settings are the live ones now (before any
+                                                       * save: a save takes the live ones) */
+    put_i(put_s(t, "SLOT "), k + 1);
+    put_s(t, " LOADED");
+    if (project_save())                               /* the working project is this slot now (verified) */
+        warn("SLOT LOADED, NOT SAVED", 0);
+    else
+        say(t, 0);
+}
+
+static void do_slot_clear_all(void)
+{
+    int k;
+    if (seq.playing || seq.req_stop || save_hold) {
+        say("STOP FIRST: NOTHING CLEARED", 0);
+        return;
+    }
+    for (k = 0; k < PLAT_NBANK; k++)
+        bank_clear(k);                                /* every slot, whatever it holds (a damaged one too) */
+    say("ALL SLOTS ARE EMPTY", 0);
+    open_bank(1);
+}
+
+static void do_slot_clear(int k)
+{
+    char t[28];
+    if (seq.playing || seq.req_stop || save_hold) {
+        say("STOP FIRST: NOTHING CLEARED", 0);
+        return;
+    }
+    if (bank_clear(k)) {
+        warn("SLOT NOT CLEARED", 0);
+        return;
+    }
+    put_i(put_s(t, "SLOT "), k + 1);
+    put_s(t, " IS EMPTY");
+    say(t, 0);
+    open_bank(0);                                     /* back to the list that can load again */
+}
+
 /* ============================================================ performance === */
 /* PERF: what the FM-1 measures of itself, a window a second: the clock (the core's cycle counter
  * against the 24 MHz timer), the audio load and its peak, dropouts, stall cycles (when switched on),
@@ -1663,6 +1787,24 @@ static void run_action(int act, int arg)
         cc_snapshot();
         say("FACTORY SOUND + PATTERNS", 0);
         break;
+    case ACT_SLOTS:
+        open_bank(0);
+        break;
+    case ACT_SLOT_CLEAR_LIST:
+        open_bank(1);
+        break;
+    case ACT_SLOT_SAVE:
+        do_slot_save(arg);
+        break;
+    case ACT_SLOT_LOAD:
+        do_slot_load(arg);
+        break;
+    case ACT_SLOT_CLR:
+        do_slot_clear(arg);
+        break;
+    case ACT_SLOT_CLR_ALL:
+        do_slot_clear_all();
+        break;
     case ACT_PERF:
         set_view(V_PERF);
         break;
@@ -1922,7 +2064,7 @@ static uint32_t lock_marks(int t, int v, int base)
 static void turn_ref(pref_t r, int e, int knob)
 {
     const x0x_param_t *d = pref_desc(r);
-    if (!d || r.kind == R_ACT)
+    if (!d || r.kind == R_ACT || r.kind == R_SLOT)
         return;
     if (d->names || d->max < 24)
         e = e > 0 ? 1 : -1;                          /* a switch: one detent, one position */
@@ -2511,6 +2653,31 @@ static void list_move(int d)
 static void list_enter(void)
 {
     pref_t r = list_rows[ui.list_sel];
+    char t[28];
+    if (r.kind == R_SLOT) {                           /* a song slot: load it, save into it, or clear it */
+        if (ui.bank_clear) {
+            if (bank_state(r.a) != 1) {
+                say("NO SLOT THERE", 0);
+                return;
+            }
+            put_i(put_s(t, "CLEAR SLOT "), r.a + 1);
+            ask(ACT_SLOT_CLR, r.a, t, "ITS PATTERNS AND SONG GO");
+        } else if (ui.btn & (1u << B_SAVE)) {         /* SAVE held: the project into this slot */
+            ui.btn_used |= 1u << B_SAVE;
+            put_i(put_s(t, "SAVE TO SLOT "), r.a + 1);
+            ask(ACT_SLOT_SAVE, r.a, t, bank_state(r.a) == 1 ? "IT IS OVERWRITTEN" : 0);
+        } else if (bank_state(r.a) != 1) {
+            say(bank_state(r.a) == 0 ? "SLOT IS EMPTY" : "SLOT IS DAMAGED", 0);
+        } else {
+            put_i(put_s(t, "LOAD SLOT "), r.a + 1);
+            ask(ACT_SLOT_LOAD, r.a, t, "THE PATTERNS AND SONG GO");
+        }
+        return;
+    }
+    if (r.kind == R_ACT && r.a == ACT_SLOT_CLR_ALL) {
+        ask(ACT_SLOT_CLR_ALL, 0, "CLEAR ALL NINE SLOTS?", "THEIR PATTERNS AND SONGS GO");
+        return;
+    }
     if (r.kind != R_ACT)
         return;
     if (r.a == ACT_CLEAR_PAT)
@@ -4073,6 +4240,10 @@ static uint16_t footer_text(const char **a, const char **b, const char **c)
     if (ui.overlay == O_ASK) {
         *a = "SEL: YES";
         *b = "HOME: NO";
+    } else if (ui.overlay == O_LIST && ui.list_n && list_rows[ui.list_sel].kind == R_SLOT) {
+        *a = "SELECT: MOVE";                          /* the song slots: no value to turn */
+        *b = ui.bank_clear ? "SEL: CLEAR IT" : "SEL: LOAD";
+        *c = "SAVE+SEL: SAVE";
     } else if (ui.overlay == O_LIST) {
         *a = "SELECT: MOVE";
         *b = "ALGO: CHANGE";
@@ -4978,13 +5149,10 @@ void ui_redraw(void)
     for (i = 0; i < 4; i++)
         blit_hash[i] = 0;
 }
-/* a restore wrote the project: all of it from the flash again, as at power-on (stopped: a restore is refused while
- * playing); undo starts over from it */
-void app_restored(void)
+/* the project is in place — a restore over USB loaded it, or a song slot did: everything follows it, as at
+ * power-on; undo starts over from it */
+static void app_after_load(void)
 {
-    project_flash_changed();
-    if (project_load() != 0)
-        project_defaults();                      /* (as at power-on: a project that does not load whole) */
     engine_apply_sound(&proj.sound);
     seq.bpm = (float)proj.set.bpm_x10 / 10.0f;
     seq.accent_q7 = proj.set.accent_q7;
@@ -4996,4 +5164,14 @@ void app_restored(void)
     ui.song_sel = 0;
     ui_redraw();
     ui_init();
+}
+
+/* a restore wrote the project: all of it from the flash again, as at power-on (stopped: a restore is refused while
+ * playing) */
+void app_restored(void)
+{
+    project_flash_changed();
+    if (project_load() != 0)
+        project_defaults();                      /* (as at power-on: a project that does not load whole) */
+    app_after_load();
 }
